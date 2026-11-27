@@ -8,13 +8,10 @@ namespace Shop.Infrastructure.Persistence.Configurations
     {
         public void Configure(EntityTypeBuilder<Product> builder)
         {
-            // Table Name
             builder.ToTable("products");
 
-            // Primary Key
             builder.HasKey(p => p.Id);
 
-            // Colname mapping
             builder.Property(p => p.Id)
                 .HasColumnName("id")
                 .ValueGeneratedOnAdd();

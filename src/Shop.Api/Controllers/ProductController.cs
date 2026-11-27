@@ -1,6 +1,5 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Shop.Api.Contracts.Errors;
-using Shop.Application.Common;
 using Shop.Application.Features.Products;
 using Shop.Application.Features.Products.Enums;
 using System.ComponentModel.DataAnnotations;
@@ -75,7 +74,7 @@ namespace Shop.Api.Controllers
                 return ValidationError($"Unexpected parameter: {sort} as a sorting field.");
 
             if (!TryParseDirection(order, out var direction))
-                return ValidationError($"Unexpected parameter: {direction} as a sorting direction.");
+                return ValidationError($"Unexpected parameter: {order} as a sorting direction.");
 
             var criteria = new ProductListCriteria(
                 page, pageSize, sortField, direction, 

@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
+using Shop.Application.Features.Orders;
 using Shop.Application.Features.Products;
 
 namespace Shop.Application
@@ -10,6 +11,7 @@ namespace Shop.Application
         {
             services.AddScoped<GetProductHandler>();
             services.AddScoped<ListProductsHandler>();
+            services.AddScoped<PurchaseHandler>();
 
             return services;
         }

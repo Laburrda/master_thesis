@@ -3,7 +3,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Shop.Application.Abstractions;
 using Shop.Infrastructure.Persistence;
-using Shop.Infrastructure.Persistence.Redis;
+using Shop.Infrastructure.Persistence.Reader;
 
 namespace Shop.Infrastructure
 {
@@ -19,6 +19,10 @@ namespace Shop.Infrastructure
                 options.UseNpgsql(connectionString));
 
             services.AddScoped<IProductReader, ProductReader>();
+
+            services.AddScoped<IUnitOfWork, UnitOfWork>();
+
+            services.AddScoped<IOrderRepository, OrderRepository>();
 
             return services;
         }

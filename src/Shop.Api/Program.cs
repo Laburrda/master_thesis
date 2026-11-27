@@ -1,8 +1,9 @@
-using Shop.Infrastructure;
-using Shop.Application;
 using Microsoft.AspNetCore.Mvc;
 using Shop.Api.Contracts.Errors;
-using Shop.Application.Common;
+using Shop.Application;
+using Shop.Infrastructure;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 
 
 var builder = WebApplication.CreateBuilder(args);
@@ -15,6 +16,9 @@ builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddApplication();
 
 builder.Services.AddControllers()
+    .AddJsonOptions(options =>
+        options.JsonSerializerOptions.Converters.Add(
+            new JsonStringEnumConverter(JsonNamingPolicy.SnakeCaseUpper)))
     .ConfigureApiBehaviorOptions(options =>
     {
         options.InvalidModelStateResponseFactory = context =>

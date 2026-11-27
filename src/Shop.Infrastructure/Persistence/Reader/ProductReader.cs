@@ -5,7 +5,7 @@ using Shop.Domain.Models;
 using Shop.Application.Features.Products.Enums;
 
 
-namespace Shop.Infrastructure.Persistence.Redis
+namespace Shop.Infrastructure.Persistence.Reader
 {
     internal class ProductReader : IProductReader
     {

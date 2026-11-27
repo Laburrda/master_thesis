@@ -6,6 +6,6 @@ namespace Shop.Application.Abstractions
     {
         Task<ProductDetailsDto?> FindByIdAsync(long id, CancellationToken ct);
 
-        Task<SearchResult<ProductListItemDto>> ListAsync(ProductListCriteria Criteria, CancellationToken ct);
+        Task<SearchResult<ProductListItemDto>> ListAsync(ProductListCriteria criteria, CancellationToken ct);
     }
 }

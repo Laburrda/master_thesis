@@ -9,7 +9,7 @@ namespace Shop.Domain.Models
         public long ProductId { get; set; }
         public int Quantity { get; set; }
         public OrderStatus Status { get; set; }
-        public RejectedReason? RejectedReason { get; set; }
+        public RejectionReason? RejectionReason { get; set; }
         public required string IdempotencyKey { get; set; }
         public DateTimeOffset CreatedAt { get; set; }
         public DateTimeOffset? ProcessedAt { get; set; }
