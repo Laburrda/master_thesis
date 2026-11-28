@@ -12,9 +12,12 @@ namespace Shop.Api.Controllers
     {
         private readonly PurchaseHandler _purchaseHandler;
 
-        public OrderController(PurchaseHandler purchaseHandler)
+        private readonly GetOrderHandler _getOrderHandler;
+
+        public OrderController(PurchaseHandler purchaseHandler, GetOrderHandler getOrderHandler)
         {
-            _purchaseHandler = purchaseHandler;            
+            _purchaseHandler = purchaseHandler;
+            _getOrderHandler = getOrderHandler;
         }
 
         private BadRequestObjectResult MissingHeaderError(string message) =>
@@ -58,12 +61,29 @@ namespace Shop.Api.Controllers
             var result = await _purchaseHandler.ExecuteAsync(command, ct);
             return (result.Outcome, result.Order?.Status) switch
             {
-                (PurchaseOutcome.Processed, OrderStatus.Confirmed) => StatusCode(StatusCodes.Status201Created, result.Order),
+                (PurchaseOutcome.Processed, OrderStatus.Confirmed) =>
+                    CreatedAtAction(nameof(GetById), 
+                    new { id = result.Order!.OrderId }, result.Order),
                 (PurchaseOutcome.Duplicate, _) => Ok(result.Order),
                 (PurchaseOutcome.Processed, OrderStatus.Rejected) => Conflict(result.Order),
                 (PurchaseOutcome.KeyReused, _) => IdempotencyKeyReusedError(),
                 _ => throw new InvalidOperationException($"Unexpected purchase result: {result.Outcome}.")
             };
+        }
+
+        [HttpGet("{id:guid}")]
+        public async Task<ActionResult<OrderDto>> GetById(Guid id, CancellationToken ct)
+        {
+            var order = await _getOrderHandler.ExecuteAsync(id, ct);
+
+            if (order is null)
+                return NotFound(new ErrorResponse(
+                    new ErrorDetails(
+                        ErrorCodes.OrderNotFound,
+                        $"Order with ID: {id} does not exist."
+                    )));
+
+            return Ok(order);
         }
     }
 }

@@ -36,6 +36,14 @@ builder.Services.AddControllers()
 
 var app = builder.Build();
 
+// Contract: every unhandled exception becomes 500 INTERNAL_ERROR; details go to logs only, never to the client.
+app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
+{
+    context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+    await context.Response.WriteAsJsonAsync(new ErrorResponse(
+        new ErrorDetails(ErrorCodes.InternalError, "An unexpected error occurred.")));
+}));
+
 // Configure the HTTP request pipeline.
 if (app.Environment.IsDevelopment())
 {

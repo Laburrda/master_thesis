@@ -54,3 +54,17 @@ X-User-Id: abc
 Idempotency-Key: manual-key-5
 
 { "productId": 1, "quantity": 1 }
+
+### 8. 200 GET existing order (paste orderId from #1)
+GET {{host}}/orders/b3f11c2c-4f51-45e1-997b-8f83738486fd
+
+### 9. 404 ORDER_NOT_FOUND
+GET {{host}}/orders/00000000-0000-0000-0000-000000000000
+
+### 10. 201 with Location header (new key)
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-7
+
+{ "productId": 1, "quantity": 1 }

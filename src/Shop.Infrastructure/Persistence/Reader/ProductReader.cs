@@ -3,6 +3,7 @@ using Shop.Application.Abstractions;
 using Shop.Application.Features.Products;
 using Shop.Domain.Models;
 using Shop.Application.Features.Products.Enums;
+using Shop.Application.Features.Orders;
 
 
 namespace Shop.Infrastructure.Persistence.Reader
@@ -21,6 +22,15 @@ namespace Shop.Infrastructure.Persistence.Reader
                 .Select(p => new ProductDetailsDto(p.Id, p.Name, p.Category, p.Price, p.StockAvailable))
                 .FirstOrDefaultAsync(ct);
 
+        }
+
+        public async Task<OrderDto?> FindByIdAsync(Guid id, CancellationToken ct)
+        {
+            return await _context.Orders
+                .AsNoTracking()
+                .Where(o => o.Id == id)
+                .Select(o => new OrderDto(o.Id, o.ProductId, o.Quantity, o.Status, o.RejectionReason, o.CreatedAt, o.ProcessedAt))
+                .FirstOrDefaultAsync(ct);
         }
 
         public async Task<SearchResult<ProductListItemDto>> ListAsync(ProductListCriteria criteria, CancellationToken ct)

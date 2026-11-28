@@ -12,6 +12,7 @@ namespace Shop.Application
             services.AddScoped<GetProductHandler>();
             services.AddScoped<ListProductsHandler>();
             services.AddScoped<PurchaseHandler>();
+            services.AddScoped<GetOrderHandler>();
 
             return services;
         }
