@@ -1,0 +1,25 @@
+# Synchronous variant: database + API.
+# Run from the repository root: docker compose -f docker-compose.sync.yml up -d --build --wait
+name: shop
+
+include:
+  - database/docker-compose.db.yml
+
+services:
+  api-sync:
+    build:
+      context: src
+      dockerfile: Shop.Api.Sync/Dockerfile
+    image: shop-api-sync
+    container_name: shop-api-sync
+    environment:
+      # Inside the compose network the database is reached by its service name, not localhost.
+      # GSS is disabled explicitly: the database does not use Kerberos, so the probe only costs time and logs an error.
+      ConnectionStrings__Shop: "Host=postgres;Port=5432;Database=shop;Username=shop;Password=shop;GSS Encryption Mode=Disable"
+    ports:
+      # Same host port as the VS "http" profile, so orders.http works unchanged (run one or the other).
+      - "5033:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    # CPU/RAM limits are set in the pilot, within the shared budget of the application tier (module 7).

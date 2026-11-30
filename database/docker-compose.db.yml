@@ -1,4 +1,7 @@
-# Database only. The API and worker get their own compose files/profiles later.
+# Database only. API variants include this file (see docker-compose.sync.yml in the repository root).
+# Same project name in every compose file, so the database container and volume are shared, not duplicated.
+name: shop
+
 services:
   postgres:
     image: postgres:17  # pin an exact tag (e.g. 17.x) before running the experiments
