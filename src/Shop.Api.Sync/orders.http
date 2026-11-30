@@ -1,4 +1,4 @@
-@host = https://localhost:7045/online-store-api/v1
+@host = http://localhost:5033/online-store-api/v1
 
 ### 1. 201 CONFIRMED (hot product)
 POST {{host}}/orders
@@ -56,7 +56,7 @@ Idempotency-Key: manual-key-5
 { "productId": 1, "quantity": 1 }
 
 ### 8. 200 GET existing order (paste orderId from #1)
-GET {{host}}/orders/b3f11c2c-4f51-45e1-997b-8f83738486fd
+GET {{host}}/orders/dcd092a5-4b86-4044-870d-f1a5b6f1f183
 
 ### 9. 404 ORDER_NOT_FOUND
 GET {{host}}/orders/00000000-0000-0000-0000-000000000000

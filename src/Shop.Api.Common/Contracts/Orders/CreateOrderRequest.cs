@@ -1,6 +1,6 @@
-﻿using System.ComponentModel.DataAnnotations;
+using System.ComponentModel.DataAnnotations;
 
-namespace Shop.Api.Contracts.Orders
+namespace Shop.Api.Common.Contracts.Orders
 {
     public record CreateOrderRequest(
         [Range(1, long.MaxValue, ErrorMessage = "productId must be greater than 0.")] long ProductId,

@@ -13,11 +13,14 @@ namespace Shop.Infrastructure.Persistence
 
         public async Task<bool> TryInsertPendingAsync(PurchaseCommand command, CancellationToken ct)
         {
+            // Any unique violation is a duplicate: the id is derived from (user_id, idempotency_key), so the primary key
+            // and the idempotency constraint identify the same order. Naming one target would let a concurrent duplicate
+            // fail on the other. Revisit if a unique constraint with another meaning is added.
             var rows = await _context.Database.ExecuteSqlInterpolatedAsync(
                 $"""
                 INSERT INTO orders (id, user_id, product_id, quantity, status, idempotency_key, created_at)
                 VALUES ({command.OrderId}, {command.UserId}, {command.ProductId}, {command.Quantity}, 'PENDING', {command.IdempotencyKey}, {command.CreatedAt})
-                ON CONFLICT (user_id, idempotency_key) DO NOTHING;
+                ON CONFLICT DO NOTHING;
                 """,
                 ct);
 

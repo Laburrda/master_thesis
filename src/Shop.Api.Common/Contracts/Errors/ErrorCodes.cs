@@ -1,4 +1,4 @@
-﻿namespace Shop.Api.Contracts.Errors
+namespace Shop.Api.Common.Contracts.Errors
 {
     // Values must match the API contract (section 6.1) exactly.
     public static class ErrorCodes

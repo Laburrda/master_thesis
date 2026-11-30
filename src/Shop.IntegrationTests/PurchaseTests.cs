@@ -61,8 +61,9 @@ namespace Shop.IntegrationTests
         {
             await using var scope = services.CreateAsyncScope();
             var handler = scope.ServiceProvider.GetRequiredService<PurchaseHandler>();
+            // Same identity rule as the controllers, so duplicates collide exactly as in production.
             var command = new PurchaseCommand(
-                Guid.NewGuid(), userId, key, productId, quantity, DateTimeOffset.UtcNow);
+                OrderIdGenerator.From(userId, key), userId, key, productId, quantity, DateTimeOffset.UtcNow);
             return await handler.ExecuteAsync(command, CancellationToken.None);
         }
 
