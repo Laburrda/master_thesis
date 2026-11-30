@@ -1,6 +1,8 @@
-# Kontekst: baza danych i seed (wersja 4, 2026-10-21)
+# Kontekst: baza danych i seed (wersja 5, 2026-11-30)
 
-> Uzupelnienie do `kontekst_projektu_api_i_decyzje.md` (nadrzedny). Niczego tam nie zmienia. Punkty z sekcji 6 wymagaja wpisu wlasciciela w pliku glownym. Oznaczenia jak w pliku glownym: [USTALONE], [DOMYSLNE], [OTWARTE].
+> **Zmiany względem wersji 4:** decyzje z sekcji 6 wpisane do pliku głównego (wersja 2); `orders.id` jako UUIDv5 i `ON CONFLICT` bez celu (sekcja 2); stan uruchomienia (sekcja 1); rozstrzygnięta decyzja 3 (sekcja 7.9); uwaga o środowisku (7.8).
+
+> Uzupelnienie do `kontekst_projektu_api_i_decyzje.md` (nadrzedny). Niczego tam nie zmienia. Punkty z sekcji 6 sa wpisane do pliku glownego (wersja 2, 2026-11-30). Oznaczenia jak w pliku glownym: [USTALONE], [DOMYSLNE], [OTWARTE].
 
 ## 0. WAZNE: jezyk kodu i danych [USTALONE]
 
@@ -11,11 +13,11 @@ Projekt trafi do portfolio i bedzie ogladany przez rekruterow i programistow, kt
 - Styl komentarzy: krotkie, rzeczowe, wyjasniajace *dlaczego* (nie powtarzajace *co* robi kod). Bez dekoracyjnych banerow, emoji i przegadanych opisow.
 - Dotyczy tez wszystkich przyszlych plikow: C#, k6, docker compose, skrypty. Agent ma stosowac te zasade bez przypominania.
 
-Skutki dla juz ustalonych rzeczy: kategorie w seedzie sa po angielsku (`electronics`, `home`, `garden`, `sports`, `fashion`, `toys`, `books`, `automotive`, `health`, `groceries`), a produkty nazywaja sie `Product N`. Filtr `category` w `GET /products` to dokladne dopasowanie, wiec k6 musi uzywac tych nazw. Przyklady w pliku glownym (sekcja 6.2: `"Produkt 1"`, `"elektronika"`) wymagaja poprawienia na angielskie przez wlasciciela.
+Skutki dla juz ustalonych rzeczy: kategorie w seedzie sa po angielsku (`electronics`, `home`, `garden`, `sports`, `fashion`, `toys`, `books`, `automotive`, `health`, `groceries`), a produkty nazywaja sie `Product N`. Filtr `category` w `GET /products` to dokladne dopasowanie, wiec k6 musi uzywac tych nazw. Przyklady w pliku glownym (sekcja 6.2) poprawione na angielskie w wersji 2.
 
 ## 1. Co jest gotowe
 
-Paczka `db-package/` (zweryfikowana na PostgreSQL 16 poza Dockerem; docelowo obraz `postgres:17`; sam `docker-compose.db.yml` nie byl uruchomiony, sprawdzic przy pierwszym `up`):
+Paczka `db-package/` (pierwotnie zweryfikowana na PostgreSQL 16 poza Dockerem; od modulu 0 uzywana w Dockerze: obraz `postgres:17`, kontener `shop-postgres`, wejscie `docker exec -it shop-postgres psql -U shop -d shop`):
 
 | Plik | Rola |
 |---|---|
@@ -33,6 +35,7 @@ Mechanizm: obraz `postgres` wykonuje pliki z `/docker-entrypoint-initdb.d/` tylk
 
 - `products(id, name, category, price, stock_initial, stock_available)`, `CHECK (stock_available >= 0)`. Indeksy: category, price, name (bez innych).
 - `orders(id uuid, user_id, product_id, quantity 1..5, status, rejection_reason, idempotency_key varchar(64), created_at, processed_at)`, `UNIQUE (user_id, idempotency_key)`.
+- `orders.id` = UUIDv5 wyliczany przez API z `"{user_id}:{idempotency_key}"` (decyzja z modulu 7, plik glowny 6.1). Skutek: duplikat narusza naraz PK i `uq_orders_user_idempotency`, wiec `INSERT` zamowienia uzywa `ON CONFLICT DO NOTHING` BEZ wskazania ograniczenia (zmiana w module 8a, z testem dwoch rownoleglych duplikatow). Schemat bez zmian.
 - Stany magazynowe zyja w `products`; `orders` jest logiem do weryfikacji.
 - **Brak tabel:** `users` [USTALONE, sekcja 4], `order_items` (zamowienie = jeden produkt, brak koszyka), `reviews` (do czasu opcjonalnego endpointu).
 - **`orders.product_id` bez FK**, bo 7.3 wstawia zamowienie PRZED dekrementacja i zapisuje tez odrzucenia `PRODUCT_NOT_FOUND`. Skutek: bez FK baza nie pilnuje istnienia produktu, wiec pilnuje tego skrypt weryfikacji (kontrole `confirmed_without_product`, `not_found_but_product_exists`).
@@ -63,6 +66,8 @@ Dla kazdego produktu: `sum(quantity CONFIRMED) <= stock_initial` oraz `stock_ava
 
 ## 6. Do wpisania w pliku glownym przez wlasciciela
 
+Status 2026-11-30: punkty 1-5 i 7 wpisane do pliku glownego (wersja 2); punkt 6 opisany tam w 7.3 (logika), poza macierza testow.
+
 1. `orders.product_id` bez FK (uzasadnienie w sekcji 2) [zaakceptowane].
 2. Dodatkowe `CHECK`-i spojnosci w `orders` [zaakceptowane].
 3. Parametry seeda (sekcja 3); zamyka czesc otwartej decyzji 5 (rozmiar seeda, gorace produkty), z pula stala dla wszystkich 20 warunkow [zaakceptowane].
@@ -80,8 +85,8 @@ Dla kazdego produktu: `sum(quantity CONFIRMED) <= stock_initial` oraz `stock_ava
 5. **Limity CPU/RAM bazy:** modyfikowane w pilotazu, ZAMROZONE i zapisane przed 20 warunkami glownymi (zmiana w trakcie eksperymentu unieważnia porownanie).
 6. **Skalowana pula produktow:** tylko jako kontrola, gdy pilotaz pokaze dominacje odrzucen; kryterium "dominacji" zapisac przed pilotazem.
 7. **Pin tagu obrazu `postgres`:** po pierwszym `up` zapisac `SELECT version();` w opisie warunkow pomiaru i wpisac dokladny tag w compose.
-8. **Srodowisko:** Ubuntu (WSL2), repozytorium w `~/` (nie `/mnt/c/`, czyli dysk Windowsa przez wolna warstwe), limity z `.wslconfig` wpisac do opisu warunkow.
-9. Poza schematem, bez zmian wzgledem pliku glownego: Redis/CQRS (sekcja 8) oraz `GET /orders/{id}` w wariancie zdarzeniowym (decyzja 3: 404 do czasu przetworzenia vs wiersz PENDING; schemat obsluguje obie opcje).
+8. **Srodowisko:** Ubuntu (WSL2), repozytorium w `~/` (nie `/mnt/c/`, czyli dysk Windowsa przez wolna warstwe), limity z `.wslconfig` wpisac do opisu warunkow. **Uwaga (2026-11-30):** obecnie rozwoj odbywa sie na Windows (VS 2026, solution w `...\master_thesis\src`, Docker Desktop). Przed pomiarami rozstrzygnac, gdzie leza pliki i skad uruchamiane sa kontenery oraz k6 (WSL2 + repo w `~/` vs Windows), i zapisac w opisie warunkow.
+9. Poza schematem: Redis/CQRS (plik glowny, sekcja 8; rekomendacja "nie" w magisterce). `GET /orders/{id}` w wariancie zdarzeniowym: ROZSTRZYGNIETE (modul 7) - `404` do czasu przetworzenia; wiersz zamowienia powstaje tylko w transakcji workera, wiec `PENDING` nigdy nie jest widoczny po zatwierdzeniu, a kontrola "brak PENDING po przebiegu" pozostaje bez zmian.
 
 ## 8. Uruchomienie
 

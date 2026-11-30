@@ -1,4 +1,6 @@
-# Kontekst projektu: decyzje i kontrakt API (wersja 1, 2026-10-14)
+# Kontekst projektu: decyzje i kontrakt API (wersja 2, 2026-11-30)
+
+> **Zmiany względem wersji 1 (2026-10-14):** wpisane decyzje z `DB_KONTEKST.md` (sekcja 6) i z modułu 7 (punkt decyzyjny): układ projektów (sekcja 3), brak LB i równy budżet zasobów (5.1, 9.5, 11), `GET /orders/{id}` = `404` do przetworzenia (5.2, 6.2), deterministyczny `orderId` (5.2, 6.1, 7.3), model danych bez FK na `orders.product_id` (7.1), parametry seeda (9.7), angielskie przykłady w kontrakcie (6.2), aktualny stan prac (12).
 
 > Ten plik jest nadrzędnym źródłem prawdy o decyzjach projektowych i kontrakcie API. Ma być załączany do każdej sesji z agentem (Claude Code). Jeśli coś w rozmowie lub w kodzie różni się od tego pliku, obowiązuje plik. Zmiany decyzji wprowadza wyłącznie właściciel projektu i aktualizuje ten plik.
 
@@ -44,35 +46,45 @@ Oznaczenia statusu decyzji:
 
 | Element | Decyzja | Status |
 |---|---|---|
-| Język / platforma | C# na aktualnej wersji LTS .NET (zweryfikować w dokumentacji) | [USTALONE] |
+| Język / platforma | C# na .NET 10 (LTS) | [USTALONE] |
 | API | ASP.NET Core Web API, kontrolery (nie minimal API) | [DOMYŚLNE] |
 | Styl kodu | `async/await` w całości; zakaz blokującego czekania (`.Result`, `.Wait()`, `.GetAwaiter().GetResult()`) | [USTALONE] |
 | Baza | PostgreSQL | [DOMYŚLNE] |
-| Dostęp do danych | EF Core do zwykłego CRUD i odczytów; operacja zakupu jako surowy SQL (sekcja 7) | [DOMYŚLNE] |
+| Dostęp do danych | EF Core do odczytów (mapowanie na istniejące tabele, bez migracji; schemat i seed ze skryptów SQL, `DB_KONTEKST.md`); operacja zakupu jako surowy SQL (sekcja 7) | [USTALONE] |
 | Broker | RabbitMQ, oficjalna biblioteka `RabbitMQ.Client` (bez MassTransit i podobnych nakładek, bo ukrywają ustawienia, które trzeba opisać) | [USTALONE] |
 | Środowisko | Docker + docker compose, identyczne limity CPU/RAM per wariant | [USTALONE] |
 | Generator obciążenia | k6 (uruchamiany poza kontenerami z limitami zasobów) | [DOMYŚLNE] |
-| Cache / baza odczytowa | Redis (`StackExchange.Redis`), patrz sekcja 8 | [OTWARTE] |
+| Cache / baza odczytowa | Redis (`StackExchange.Redis`), patrz sekcja 8 | [OTWARTE, rekomendacja: nie] |
 
 Wersje bibliotek i API `RabbitMQ.Client` sprawdzać w aktualnej dokumentacji przed użyciem (API klienta zmieniało się na w pełni asynchroniczne).
 
 ---
 
-## 3. Struktura rozwiązania [DOMYŚLNE]
+## 3. Struktura rozwiązania [USTALONE, moduł 7]
+
+Clean Architecture (zastępuje pierwotny układ z `Shop.Contracts`/`Shop.Data`):
 
 ```
-Shop.sln
- Shop.Contracts      // DTO żądań/odpowiedzi, enumy statusów, kody błędów, kontrakt zdarzeń
- Shop.Data           // encje, DbContext, migracje, seed, PurchaseService (logika zakupu)
- Shop.Api.Sync       // wariant synchroniczny: kontroler wywołuje PurchaseService bezpośrednio
- Shop.Api.Event      // wariant zdarzeniowy: kontroler publikuje zdarzenie do RabbitMQ
- Shop.Worker         // konsument RabbitMQ: wywołuje TEN SAM PurchaseService
- loadtests/          // skrypty k6, konfiguracja scenariuszy
- scripts/            // reset + seed, weryfikacja poprawności, zbieranie metryk
- docker-compose*.yml // osobne profile/pliki dla wariantów
+src/Shop.sln
+ Shop.Domain           // encje, enumy statusów
+ Shop.Application      // handlery (PurchaseHandler, odczyty), DTO, abstrakcje (IUnitOfWork,
+                       // IOrderRepository, IProductReader, IOrderReader), OrderIdGenerator,
+                       // interfejs publikacji i rekord zdarzenia OrderRequested
+ Shop.Infrastructure   // EF Core (tylko mapowanie), repozytoria (surowy SQL), UnitOfWork, Messaging (RabbitMQ)
+ Shop.Api.Common       // biblioteka: wspólne kontrolery (produkty, GET /orders/{id}), kontrakty HTTP,
+                       // kody błędów, walidacja nagłówków, konfiguracja pipeline (AddShopApi/UseShopApi)
+ Shop.Api.Sync         // host: POST /orders -> PurchaseHandler
+ Shop.Api.Event        // host: POST /orders -> publikacja OrderRequested -> 202
+ Shop.Worker           // konsument RabbitMQ -> TEN SAM PurchaseHandler
+ Shop.IntegrationTests
+db/, scripts/          // schemat, seed, reset, weryfikacja (DB_KONTEKST.md)
+loadtests/             // skrypty k6
+docker-compose*.yml    // osobne pliki/profile dla wariantów
 ```
 
-Zasada: `PurchaseService` i odczyty produktów żyją w `Shop.Data` i są współdzielone. Odczyt produktu jest schowany za interfejsem (np. `IProductReader`), z jedną implementacją czytającą z bazy (powód: patrz sekcja 8).
+Zasada: `PurchaseHandler` (logika zakupu) i odczyty żyją w `Shop.Application`/`Shop.Infrastructure` i są współdzielone przez oba warianty. Hosty `Shop.Api.Sync` i `Shop.Api.Event` różnią się wyłącznie kontrolerem `POST /orders`. Odczyt produktu schowany za `IProductReader` (jedna implementacja z bazy; powód: sekcja 8).
+
+Stan (2026-11-30): istnieje jeden projekt `Shop.Api`; rozdzielenie na `Shop.Api.Common` + `Shop.Api.Sync` to moduł 8a, `Shop.Api.Event` i `Shop.Worker` to moduł 8b.
 
 ---
 
@@ -96,25 +108,30 @@ Uzasadnienie (do pracy): uwierzytelnianie dodaje drogie CPU (hashowanie haseł),
 ### 5.1 Wariant synchroniczny [USTALONE]
 
 ```
-Klient -> [LB, jeśli jest] -> API (Shop.Api.Sync) -> PurchaseService -> PostgreSQL
-         <------------------------ odpowiedź z wynikiem końcowym ------------------
+Klient -> API (Shop.Api.Sync) -> PurchaseHandler -> PostgreSQL
+         <--------- odpowiedź z wynikiem końcowym ---------
 ```
 
 `POST /orders` wykonuje całą logikę zakupu w ramach żądania i zwraca status końcowy (`CONFIRMED` lub `REJECTED`).
 
+Bez load balancera, 1 instancja API [DOMYŚLNE, moduł 7]. Powód: badana zmienna to styl komunikacji, nie skalowanie poziome; LB przy jednej instancji tylko dokłada przeskok sieciowy, a dodany po jednej stronie zaburzałby porównanie. Skalowanie poziome jest tematem osobnego projektu na przedmiot (osobne repozytorium, nie wpływa na magisterkę).
+
 ### 5.2 Wariant zdarzeniowy [USTALONE, szczegóły niżej [DOMYŚLNE]]
 
 ```
-Klient -> API (Shop.Api.Event) -> RabbitMQ (kolejka orders.requested) -> Shop.Worker -> PurchaseService -> PostgreSQL
+Klient -> API (Shop.Api.Event) -> RabbitMQ (kolejka orders.requested) -> Shop.Worker -> PurchaseHandler -> PostgreSQL
          <- 202 PENDING (po potwierdzeniu publikacji)
 ```
 
 Szczegóły:
-- API waliduje tylko kształt żądania i nagłówki, publikuje zdarzenie `OrderRequested` i zwraca `202` ze statusem `PENDING`. [DOMYŚLNE]
+- API waliduje tylko kształt żądania i nagłówki, wylicza `orderId` (sekcja 6.1), publikuje zdarzenie `OrderRequested` i zwraca `202` ze statusem `PENDING`. API nie czyta ani nie pisze bazy na ścieżce zakupu. [USTALONE, moduł 7]
+- `OrderRequested` niesie: `orderId`, `userId`, `idempotencyKey`, `productId`, `quantity`, `createdAt`, `correlationId`. Worker bierze `orderId` z wiadomości (nie wylicza go ponownie). [USTALONE]
+- Worker woła ten sam `PurchaseHandler`; handler commituje wewnątrz, więc ack następuje po powrocie z handlera. Wynik `Duplicate` (ponowne dostarczenie) i `KeyReused` (ten sam klucz z inną treścią): ack + log (dla `KeyReused` ostrzeżenie z `correlationId`). [DOMYŚLNE]
 - `202` zwracane dopiero po **potwierdzeniu publikacji przez brokera** (publisher confirm), czyli "przyjęte" oznacza "broker przyjął". [DOMYŚLNE]
 - Kolejka trwała (durable), wiadomości trwałe (persistent), ręczne potwierdzanie (manual ack) **po** zatwierdzeniu transakcji w bazie. [DOMYŚLNE]
 - Dostarczanie jest at-least-once, więc worker musi być **idempotentny** (unikalny klucz w bazie, sekcja 7). [USTALONE]
 - `prefetch`, liczba konsumentów i równoległość workera: parametry konfiguracyjne, domyślnie 1 instancja workera, wartości zapisać do dokumentacji. [DOMYŚLNE]
+- Zamówienie pojawia się w bazie dopiero po przetworzeniu przez workera, od razu w stanie końcowym (`PENDING` istnieje tylko w niezatwierdzonej transakcji workera). Ta sama własność obowiązuje w wariancie synchronicznym. [USTALONE, moduł 7]
 - Każde zdarzenie niesie `correlationId` (z żądania klienta), umieszczany w nagłówkach wiadomości i we wszystkich logach. Wdrożyć od początku budowy wariantu zdarzeniowego. [USTALONE]
 - Monitorować długość kolejki jako dodatkową metrykę (obserwacja kontroli przepływu RabbitMQ pod przeciążeniem). [DOMYŚLNE]
 - Odczyty (`GET`) w wariancie zdarzeniowym NIE przechodzą przez brokera (klient potrzebuje wyniku od razu). [USTALONE]
@@ -144,7 +161,7 @@ Baza ścieżek: `/online-store-api/v1`. JSON w UTF-8, pola w camelCase, czasy w 
 ```
 Kody błędów: `VALIDATION_ERROR`, `MISSING_HEADER`, `PRODUCT_NOT_FOUND`, `ORDER_NOT_FOUND`, `IDEMPOTENCY_KEY_REUSED`, `INTERNAL_ERROR`.
 
-**Identyfikatory:** `productId` to `long`; `orderId` to GUID generowany po stronie serwera.
+**Identyfikatory:** `productId` to `long`; `orderId` to UUID wersji 5 (RFC 9562, SHA-1) wyliczany przez API deterministycznie z `"{userId}:{idempotencyKey}"` i stałej przestrzeni nazw, w obu wariantach (`OrderIdGenerator` w `Shop.Application`). Ponowienie z tym samym kluczem zawsze daje ten sam `orderId`, także w wariancie zdarzeniowym przed przetworzeniem i przy wielu instancjach API. Stałej przestrzeni nazw i formatu nazwy nie wolno zmieniać. [USTALONE, moduł 7]
 
 ### 6.2 Endpointy [USTALONE zakres; szczegóły pól [DOMYŚLNE]]
 
@@ -167,7 +184,7 @@ Sortowanie zawsze z dodatkowym kluczem `id` (stabilna paginacja).
 `200`:
 ```json
 {
-  "items": [ { "id": 1, "name": "Produkt 1", "category": "elektronika", "price": 199.99 } ],
+  "items": [ { "id": 1, "name": "Product 1", "category": "electronics", "price": 199.99 } ],
   "page": 1,
   "pageSize": 20,
   "totalItems": 2000
@@ -178,7 +195,7 @@ Lista celowo **nie zawiera stanu magazynowego** (stan jest tylko w szczegółach
 #### 2. `GET /products/{id}`
 `200`:
 ```json
-{ "id": 1, "name": "Produkt 1", "category": "elektronika", "price": 199.99, "stockAvailable": 100 }
+{ "id": 1, "name": "Product 1", "category": "electronics", "price": 199.99, "stockAvailable": 100 }
 ```
 `404` z `PRODUCT_NOT_FOUND`, gdy produkt nie istnieje.
 
@@ -216,13 +233,13 @@ Kody odpowiedzi:
 | Brak towaru / brak produktu | `409`, `REJECTED` + `rejectionReason` | n/d (wynik później) |
 | Przyjęte do przetworzenia | n/d | `202`, `PENDING` |
 | Powtórzenie z tym samym kluczem (ten sam użytkownik i treść) | `200` z istniejącym zamówieniem (ten sam `orderId`) | `200` z istniejącym zamówieniem lub `202`, wymagane: ten sam `orderId`, brak podwójnego zamówienia |
-| Ten sam klucz z inną treścią | `422 IDEMPOTENCY_KEY_REUSED` | `422 IDEMPOTENCY_KEY_REUSED` (jeśli wykrywalne po stronie API), w przeciwnym razie ignorowane przez konsumenta |
+| Ten sam klucz z inną treścią | `422 IDEMPOTENCY_KEY_REUSED` | niewykrywalne w API (API nie czyta bazy): `202` z tym samym `orderId`; worker ignoruje (ack + ostrzeżenie w logu), `GET` pokazuje pierwotne zamówienie. Ograniczenie wariantu do opisania w pracy. |
 | Błąd walidacji / brak nagłówka | `400` | `400` |
 
 #### 4. `GET /orders/{id}`
 `200` z ciałem jak wyżej. `404 ORDER_NOT_FOUND`, gdy nieznane.
 
-W wariancie zdarzeniowym zamówienie może zwracać `404`, dopóki worker go nie przetworzy. [OTWARTE, patrz sekcja 11, punkt 3]. Harness NIE polega na pollingu tego endpointu, bo latencję end-to-end liczy się po fakcie z `createdAt`/`processedAt` w bazie.
+W wariancie zdarzeniowym zamówienie zwraca `404 ORDER_NOT_FOUND`, dopóki worker go nie przetworzy. [USTALONE, moduł 7] Koszt (do wniosków): klient po `202` nie odróżni „jeszcze nieprzetworzone” od „nie istnieje”. Odrzucona alternatywa (API zapisuje wiersz `PENDING` przed publikacją): wymagałaby zmiany `PurchaseHandler` (worker zawsze trafiałby w konflikt), wprowadza dual write (osierocone `PENDING`, naprawa = outbox) i dokłada zapis do bazy w API. Harness NIE polega na pollingu tego endpointu, bo latencję end-to-end liczy się po fakcie z `createdAt`/`processedAt` w bazie.
 
 #### 5. `POST /products/{id}/reviews` [OPCJONALNE, implementować na samym końcu]
 Zapis bez rywalizacji, grupa kontrolna, poza główną macierzą testów. Nagłówek `X-User-Id`.
@@ -238,43 +255,48 @@ Wyłącznie: (a) kod HTTP `201`/`409` vs `202` w `POST /orders` oraz (b) wartoś
 
 ## 7. Model danych i logika zakupu
 
-### 7.1 Tabele [DOMYŚLNE]
+### 7.1 Tabele [USTALONE; szczegóły i nazwy constraintów w `DB_KONTEKST.md`]
 
 ```
 products: id bigint PK, name text, category text, price numeric(10,2),
           stock_initial int, stock_available int CHECK (stock_available >= 0)
           indeksy: category, price, name (te same w obu wariantach)
 
-orders:   id uuid PK, user_id bigint, product_id bigint FK, quantity int,
-          status text, rejection_reason text NULL, idempotency_key text,
-          created_at timestamptz, processed_at timestamptz NULL,
-          UNIQUE (user_id, idempotency_key)
+orders:   id uuid PK (UUIDv5, sekcja 6.1), user_id bigint, product_id bigint (BEZ FK),
+          quantity int 1..5, status text, rejection_reason text NULL,
+          idempotency_key varchar(64), created_at timestamptz, processed_at timestamptz NULL,
+          UNIQUE (user_id, idempotency_key),
+          CHECK: REJECTED <=> rejection_reason; PENDING <=> brak processed_at
 
 reviews:  id bigint PK, product_id bigint FK, user_id bigint, rating int,
           comment text, created_at timestamptz     (opcjonalne)
 ```
-Brak tabeli użytkowników. Odrzucone zamówienia też są zapisywane (pełny log do weryfikacji).
+Brak tabeli użytkowników. Odrzucone zamówienia też są zapisywane (pełny log do weryfikacji). Brak FK na `orders.product_id`, bo zamówienie jest wstawiane przed dekrementacją i zapisywane są też odrzucenia `PRODUCT_NOT_FOUND`; istnienia produktu pilnuje `verify_db.sh`. `reviews` zakomentowane w schemacie.
 
 ### 7.2 Niezmiennik poprawności [USTALONE]
 Dla każdego produktu: suma `quantity` zamówień `CONFIRMED` <= `stock_initial` oraz `stock_available = stock_initial - suma(CONFIRMED)` i `stock_available >= 0`. To jest własność *safety*, nigdy nie może być naruszona w żadnym wariancie. Weryfikacja po każdym przebiegu testu skryptem bezpośrednio na bazie (bez endpointu).
 
-### 7.3 Logika zakupu (`PurchaseService`, jedna implementacja dla obu wariantów) [USTALONE]
+### 7.3 Logika zakupu (`PurchaseHandler`, jedna implementacja dla obu wariantów) [USTALONE]
+
+Implementacja: `PurchaseHandler` (Application) orkiestruje kroki przez `IUnitOfWork` (granica transakcji) i `IOrderRepository` (surowy SQL, metody zwracają `bool`, nie stan magazynu). Wynik: `PurchaseResult(Outcome, OrderDto?)`, `Outcome` = `Processed` | `Duplicate` | `KeyReused`; mapowanie na HTTP w kontrolerze (worker nie zna HTTP).
 
 W jednej transakcji bazodanowej (poziom izolacji domyślny, wystarczający dzięki atomowemu `UPDATE`):
-1. Wstaw rekord zamówienia z unikalnym `(user_id, idempotency_key)`. Konflikt oznacza duplikat, więc zwróć istniejące zamówienie i nic więcej nie rób.
+1. Wstaw rekord zamówienia (`PENDING`) przez `INSERT ... ON CONFLICT DO NOTHING` **bez wskazania ograniczenia** (przy deterministycznym `id` duplikat narusza naraz PK i `UNIQUE (user_id, idempotency_key)`; zmiana w module 8a, wraz z testem równoległych duplikatów). Konflikt oznacza duplikat: odczytaj istniejące zamówienie; ta sama treść (`productId`, `quantity`) → `Duplicate` z istniejącym zamówieniem, inna → `KeyReused`; bez commita.
 2. Warunkowa dekrementacja jednym zapytaniem:
    ```sql
    UPDATE products
    SET stock_available = stock_available - @q
    WHERE id = @id AND stock_available >= @q;
    ```
-3. Zmieniono 1 wiersz: status `CONFIRMED`. Zmieniono 0 wierszy: status `REJECTED` z `OUT_OF_STOCK` (lub `PRODUCT_NOT_FOUND`). Ustaw `processed_at`. Zatwierdź transakcję.
+3. Zmieniono 1 wiersz: status `CONFIRMED`. Zmieniono 0 wierszy: sprawdź istnienie produktu → `REJECTED` z `OUT_OF_STOCK` albo `PRODUCT_NOT_FOUND`. Ustaw `processed_at` (po ewentualnym czekaniu na blokadę wiersza). Zatwierdź transakcję.
 
 Zakaz stosowania "najpierw odczytaj stan, potem zapisz" (wyścig). Zakaz ręcznych blokad aplikacyjnych.
 
 ---
 
-## 8. Odczyty i Redis (CQRS) [OTWARTE, decyzja po działającym wariancie synchronicznym]
+## 8. Odczyty i Redis (CQRS) [OTWARTE, rekomendacja z modułu 7: nie w magisterce]
+
+**Stan rozmowy (moduł 7):** rekomendacja „nie” z dwóch powodów: (1) czas, faza 4 jest pełna; (2) przeniesienie części odczytów do Redisa zmniejsza rywalizację odczytów z zakupami w Postgresie, czyli mechanizm, dzięki któremu scenariusz mieszany pokazuje różnicę architektur (9.2), co rozmywałoby porównanie. Szew `IProductReader` zostaje; w pracy CQRS jako świadomie odrzucone rozszerzenie / dalsze prace. Redis jest realizowany w osobnym projekcie na przedmiot (osobne repozytorium). Formalna decyzja właściciela: do wpisania.
 
 **Stan domyślny (obowiązuje do czasu decyzji):** odczyty (`GET /products`, `GET /products/{id}`) czytają bezpośrednio z PostgreSQL w obu wariantach, za interfejsem `IProductReader` z jedną implementacją (baza). Redis NIE jest implementowany.
 
@@ -298,8 +320,8 @@ Agent: do czasu wyraźnej decyzji właściciela nie dodawaj Redisa, tylko utrzym
 2 architektury x 2 typy obciążenia x 5 skal = 20 warunków, min. 5 powtórzeń każdy. Skala (symulowani użytkownicy): 10 / 100 / 1000 / 5000 / 10000.
 
 ### 9.2 Scenariusze
-- **Write-heavy (flash sale):** użytkownicy równolegle składają `POST /orders` na "gorący" produkt o małej puli (np. 5000 prób vs 100 sztuk). Każda próba ma unikalny `Idempotency-Key`. [USTALONE]
-- **Read-heavy = ruch mieszany:** większość `GET` (lista i szczegóły), mały odsetek `POST /orders`. Proporcje wstępnie ok. 95% / 5% [DOMYŚLNE, do potwierdzenia]. Uzasadnienie: odczyty nie przechodzą przez brokera, więc różnica architektur pojawia się dzięki zakupom, które w wariancie synchronicznym piszą do bazy bezpośrednio i konkurują z odczytami, a w zdarzeniowym idą przez kolejkę.
+- **Write-heavy (flash sale):** użytkownicy równolegle składają `POST /orders` na pulę gorących produktów (id 1..100, po 100 sztuk). Każda próba ma unikalny `Idempotency-Key`. [USTALONE] `quantity = 1`, stała liczba prób K na VU (K ustalane w pilotażu). [USTALONE, DB_KONTEKST 6.7]
+- **Read-heavy = ruch mieszany:** większość `GET` (lista i szczegóły), mały odsetek `POST /orders`. Proporcje wstępnie ok. 95% / 5% [DOMYŚLNE, do potwierdzenia]. `POST` tylko na gorące produkty, wyliczane deterministycznie z numeru VU i iteracji; `X-User-Id` = numer VU; nowy `Idempotency-Key` w każdej próbie; ponowienia wyłączone [DOMYŚLNE, DB_KONTEKST 7.4]. Uzasadnienie: odczyty nie przechodzą przez brokera, więc różnica architektur pojawia się dzięki zakupom, które w wariancie synchronicznym piszą do bazy bezpośrednio i konkurują z odczytami, a w zdarzeniowym idą przez kolejkę.
 - **Czysty odczyt** jako punkt odniesienia: [OTWARTE], tani dodatek w harnessie.
 
 ### 9.3 Metryki [USTALONE]
@@ -311,13 +333,15 @@ Raportować oba, w obu wariantach:
 - **Czas end-to-end do stanu końcowego** = `processed_at - created_at` z bazy (bez pollingu, żeby nie zniekształcać obciążenia).
 
 ### 9.5 Warunki kontrolowane [USTALONE]
+**Budżet zasobów [USTALONE, moduł 7]:** równy budżet CPU/RAM dla całej warstwy aplikacyjnej: wariant synchroniczny = API; wariant zdarzeniowy = API + worker + RabbitMQ łącznie w tym samym budżecie (odpowiedź na zarzut „worker to dodatkowe zasoby”). Baza poza tym budżetem, z identycznymi limitami w obu wariantach. Podział budżetu w wariancie zdarzeniowym, `prefetch`, rozmiar puli Npgsql itp. strojone w pilotażu dla obu wariantów, potem zamrożone i opublikowane. Suma limitów zostawia zasoby dla k6 i systemu. API i worker uruchamiane w kontenerach (limity działają tylko tam; .NET odczytuje limit CPU z cgroup, co wpływa na pulę wątków i GC – zapisać w metodologii). Komunikacja tylko po `http` (bez przekierowania na `https`) [DOMYŚLNE].
+
 Identyczne limity CPU/RAM kontenerów, ten sam sprzęt, identyczny wolumen i seed danych, identyczne indeksy, identyczne żądania API, jeden niezależny generator obciążenia dla obu wariantów (poza kontenerami z limitami), rozgrzewka przed pomiarem, ten sam dzień pomiarowy dla grupy testów. Wszystkie parametry konfiguracyjne (pule połączeń, prefetch, timeouty, liczba wątków/instancji) zapisane dla odtwarzalności i opisane jako zagrożenia dla trafności ("jedna technologia jako reprezentant paradygmatu").
 
 ### 9.6 Model obciążenia [DOMYŚLNE]
 Główny: model zamknięty (stała liczba użytkowników, uzasadnienie: flash sale ma ograniczoną liczbę realnych klientów). Dodatkowo co najmniej jeden scenariusz w modelu otwartym (k6 `arrival-rate`) jako kontrola spójności wniosków i obrona przed coordinated omission. Kryterium "degradacji/przeciążenia" (np. p95 > X ms lub odsetek błędów > Y%) zdefiniować PRZED fazą eksperymentów [OTWARTE].
 
-### 9.7 Seed i reset [DOMYŚLNE]
-Deterministyczny seed (stałe ziarno), identyczny dla obu wariantów. Robocza propozycja: 2000 produktów w 10 kategoriach; produkty o id 1..5 jako "gorące" ze stanem 100; pozostałe ze stanem dużym (np. 100000). Reset i seed między przebiegami skryptem (np. `docker compose down -v` plus seed), nie endpointem.
+### 9.7 Seed i reset [USTALONE, DB_KONTEKST 3]
+Deterministyczny seed (bez `random()`), identyczny dla obu wariantów: 2000 produktów (`Product 1` .. `Product 2000`) w 10 kategoriach po angielsku; gorące id 1..100 ze stanem 100 (razem 10 000 sztuk); pozostałe ze stanem 100 000. Pula `X-User-Id` dla k6: 1..10000. Reset i seed między przebiegami skryptem (`scripts/reset_db.sh` = `docker compose down -v` + `up --wait`), nie endpointem. Weryfikacja: `scripts/verify_db.sh` po każdym przebiegu.
 
 ---
 
@@ -333,22 +357,22 @@ Deterministyczny seed (stałe ziarno), identyczny dla obu wariantów. Robocza pr
 
 ## 11. Otwarte decyzje (nie rozstrzygać samodzielnie)
 
-1. **Redis / CQRS** (sekcja 8): decyzja po działającym wariancie synchronicznym.
-2. **Zasoby i topologia:** liczba instancji API, obecność load balancera (plan wspomina o LB w wariancie synchronicznym, a jednocześnie "po jednej usłudze aplikacyjnej na wariant"), liczba instancji workera, oraz czy limity CPU/RAM liczone są per kontener czy na cały system (wariant zdarzeniowy ma więcej kontenerów: broker, worker). Domyślnie na start: 1 instancja API, 1 worker.
-3. **`GET /orders/{id}` w wariancie zdarzeniowym przed przetworzeniem:** (a) API tylko publikuje zdarzenie, więc `404` do czasu przetworzenia [rekomendowane], lub (b) API wstawia wiersz `PENDING` do bazy przed publikacją (dodatkowy zapis w API i ryzyko niespójności między zapisem a publikacją). Wpływa na tezę, bo zmienia pracę wykonywaną przez API.
-4. **Mechanizm idempotencji po stronie API w wariancie zdarzeniowym** (np. deterministyczny `orderId` wyliczany z klucza, aby powtórzenie zwracało ten sam `orderId` bez zapytania do bazy).
-5. **Proporcje scenariusza mieszanego**, rozmiar seeda, które produkty są "gorące".
-6. **Kryteria degradacji** (progi p95 / odsetek błędów) i definicja przeciążenia.
+1. **Redis / CQRS** (sekcja 8): rekomendacja „nie”, formalna decyzja do wpisania.
+2. ~~Zasoby i topologia~~: ROZSTRZYGNIĘTE (moduł 7): 1 API, bez LB, 1 worker, równy budżet warstwy aplikacyjnej (5.1, 9.5). Otwarte pozostają konkretne wartości limitów i podział budżetu: ustalane w pilotażu, zamrażane przed eksperymentami.
+3. ~~`GET /orders/{id}` przed przetworzeniem~~: ROZSTRZYGNIĘTE (moduł 7): `404` do czasu przetworzenia (6.2).
+4. ~~Idempotencja po stronie API w wariancie zdarzeniowym~~: ROZSTRZYGNIĘTE (moduł 7): deterministyczny UUIDv5 (6.1).
+5. **Proporcje scenariusza mieszanego** (rozmiar seeda i gorące produkty rozstrzygnięte, 9.7).
+6. **Kryteria degradacji** (progi p95 / odsetek błędów) i definicja przeciążenia; zapisać przed pilotażem/eksperymentami.
 7. **Czysty odczyt** jako scenariusz odniesienia.
 
 ---
 
 ## 12. Sugerowana kolejność prac
 
-1. Faza 2: kontrakt API i model danych (ten plik), repozytorium, docker compose z PostgreSQL, seed.
-2. Szkielet `Shop.Contracts`, `Shop.Data` (encje, migracje, `PurchaseService`, `IProductReader`) i `Shop.Api.Sync` z endpointami 1-4.
-3. Testy funkcjonalne wariantu synchronicznego (w tym test nadsprzedaży pod współbieżnością).
-4. **Punkt decyzyjny:** Redis / CQRS (sekcja 8) oraz otwarte decyzje 2-4.
-5. Wariant zdarzeniowy: RabbitMQ, `Shop.Api.Event`, `Shop.Worker`, ten sam zestaw testów funkcjonalnych.
+1. ✅ Faza 2: kontrakt API i model danych (ten plik), repozytorium, docker compose z PostgreSQL, seed.
+2. ✅ Wariant synchroniczny z endpointami 1-4 (moduły 0–6).
+3. ✅ Testy funkcjonalne wariantu synchronicznego, w tym 100 równoległych zakupów przy stanie 5 bez nadsprzedaży.
+4. ✅ **Punkt decyzyjny** (moduł 7): decyzje 2-4 rozstrzygnięte, Redis z rekomendacją „nie”.
+5. ▶ Moduł 8a: rozdzielenie Api (sekcja 3), UUIDv5, `ON CONFLICT` bez celu + test duplikatów, Dockerfile API. Moduł 8b: RabbitMQ, `Shop.Api.Event`, `Shop.Worker`, ten sam zestaw testów funkcjonalnych + test zabicia workera.
 6. Harness (k6, skrypty weryfikacji poprawności, zbieranie metryk), potem eksperymenty.
 7. Endpoint recenzji (opcjonalnie), jeśli zostanie czas.
