@@ -1,0 +1,33 @@
+# Event-driven variant: database + RabbitMQ (API and worker are added in later steps of module 8b).
+# Run from the repository root: docker compose -f docker-compose.event.yml up -d --wait
+name: shop
+
+include:
+  - database/docker-compose.db.yml
+
+services:
+  rabbitmq:
+    image: rabbitmq:4-management  # pin an exact tag (e.g. 4.x.y-management) before running the experiments
+    container_name: shop-rabbitmq
+    # RabbitMQ stores its data under a directory named after the node (rabbit@<hostname>);
+    # a fixed hostname keeps the data valid when the container is recreated.
+    hostname: shop-rabbitmq
+    environment:
+      # The built-in guest user may only connect from localhost, so other containers need their own user.
+      RABBITMQ_DEFAULT_USER: shop
+      RABBITMQ_DEFAULT_PASS: shop  # research environment only
+    ports:
+      - "5672:5672"    # AMQP: API and worker
+      - "15672:15672"  # management UI: http://localhost:15672
+    volumes:
+      - rabbitmqdata:/var/lib/rabbitmq
+    # CPU/RAM limits are set in the pilot, within the shared budget of the application tier (module 7).
+    # The official image defines no healthcheck; this one reports healthy once the node answers.
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 5s
+      timeout: 10s
+      retries: 12
+
+volumes:
+  rabbitmqdata:
