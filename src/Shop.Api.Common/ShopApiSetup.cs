@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Shop.Api.Common.Contracts.Errors;
+using Shop.Api.Common.Http;
 
 namespace Shop.Api.Common
 {
@@ -41,6 +42,9 @@ namespace Shop.Api.Common
 
         public static WebApplication UseShopApi(this WebApplication app)
         {
+            // First in the pipeline, so even the log entry of an unhandled exception carries the correlation id.
+            app.UseMiddleware<CorrelationIdMiddleware>();
+
             // Contract: every unhandled exception becomes 500 INTERNAL_ERROR; details go to logs only, never to the client.
             app.UseExceptionHandler(errorApp => errorApp.Run(async context =>
             {
