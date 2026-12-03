@@ -1,0 +1,70 @@
+@host = http://localhost:5033/online-store-api/v1
+
+### 1. 201 CONFIRMED (hot product)
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 321
+Idempotency-Key: manual-key-1
+
+{ "productId": 123, "quantity": 1 }
+
+### 2. 200 duplicate: same key and body as #1, same orderId expected
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-1
+
+{ "productId": 1, "quantity": 1 }
+
+### 3. 422 IDEMPOTENCY_KEY_REUSED: same key as #1, different quantity
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-1
+
+{ "productId": 1, "quantity": 2 }
+
+### 4. 409 REJECTED / PRODUCT_NOT_FOUND
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-2
+
+{ "productId": 999999, "quantity": 1 }
+
+### 5. 400 MISSING_HEADER (no X-User-Id)
+POST {{host}}/orders
+Content-Type: application/json
+Idempotency-Key: manual-key-3
+
+{ "productId": 1, "quantity": 1 }
+
+### 6. 400 VALIDATION_ERROR (quantity out of range)
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-4
+
+{ "productId": 1, "quantity": 6 }
+
+### 7. 400 VALIDATION_ERROR (X-User-Id not a number)
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: abc
+Idempotency-Key: manual-key-5
+
+{ "productId": 1, "quantity": 1 }
+
+### 8. 200 GET existing order (paste orderId from #1)
+GET {{host}}/orders/a5e96187-1624-5ea7-b46d-73e4b50f3286
+
+### 9. 404 ORDER_NOT_FOUND
+GET {{host}}/orders/00000000-0000-0000-0000-000000000000
+
+### 10. 201 with Location header (new key)
+POST {{host}}/orders
+Content-Type: application/json
+X-User-Id: 1
+Idempotency-Key: manual-key-7
+
+{ "productId": 1, "quantity": 1 }
