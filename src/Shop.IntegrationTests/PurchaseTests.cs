@@ -165,5 +165,26 @@ namespace Shop.IntegrationTests
             Assert.Equal(95, results.Count(r => r.Order!.RejectionReason == RejectionReason.OutOfStock));
             Assert.Equal(0, await GetStockAsync(TestProductId));
         }
+
+        [Fact]
+        public async Task Concurrent_requests_with_same_key_create_one_order()
+        {
+            await ResetProductAsync(TestProductId, stock: 5);
+            await using var services = BuildServices();
+
+            var key = Guid.NewGuid().ToString();
+
+            // Simultaneous retries of one request: they race on both the primary key and the idempotency key.
+            var tasks = Enumerable.Range(1, 20)
+                .Select(_ => PurchaseAsync(services, userId: 1, key: key, TestProductId, quantity: 1))
+                .ToList();
+
+            var results = await Task.WhenAll(tasks);
+
+            Assert.Single(results, r => r.Outcome == PurchaseOutcome.Processed);
+            Assert.Equal(19, results.Count(r => r.Outcome == PurchaseOutcome.Duplicate));
+            Assert.All(results, r => Assert.Equal(OrderIdGenerator.From(1, key), r.Order!.OrderId));
+            Assert.Equal(4, await GetStockAsync(TestProductId));
+        }
     }
 }
